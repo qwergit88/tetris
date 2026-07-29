@@ -27,6 +27,13 @@
     button:hover { filter:brightness(1.1); transform:translateY(-1px); }
     button:focus-visible { outline:3px solid var(--pink); outline-offset:3px; }
     .guide { font-size:.86rem; color:var(--muted); line-height:1.7; }
+    .ranking { grid-column:span 1; }
+    .ranking ol { margin:10px 0 0; padding-left:24px; color:var(--muted); font-size:.88rem; }
+    .ranking li { padding:5px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; }
+    .ranking li span:last-child { color:var(--lime); font-variant-numeric:tabular-nums; }
+    .name-input { width:100%; border:1px solid var(--line); border-radius:10px; background:#020714; color:var(--ink); padding:12px; font:inherit; text-align:center; }
+    #saveScoreBtn { display:none; margin-top:9px; }
+    .save-note { color:var(--lime); min-height:1.3em; margin:10px 0 0; font-size:.86rem; }
     kbd { color:var(--ink); border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 5px; font:inherit; }
     .overlay { position:absolute; inset:16px; display:grid; place-items:center; padding:25px; background:linear-gradient(#071427a8,#071427e8); border-radius:12px; text-align:center; transition:opacity .25s; }
     .overlay.hide { opacity:0; pointer-events:none; }
@@ -35,7 +42,7 @@
     .overlay button { max-width:230px; margin-top:10px; }
     .flash { animation:flash .25s 2; }
     @keyframes flash { 50% { filter:brightness(2); } }
-    @media (max-width:700px) { body{padding:14px}.game{grid-template-columns:1fr; max-width:460px; gap:13px}.side{grid-template-columns:1fr 1fr}.brand,.guide{display:none}.card.start{grid-column:span 2}.board-shell{padding:11px}.overlay{inset:11px} }
+    @media (max-width:700px) { body{padding:14px}.game{grid-template-columns:1fr; max-width:460px; gap:13px}.side{grid-template-columns:1fr 1fr}.brand,.guide{display:none}.ranking,.card.start{grid-column:span 2}.board-shell{padding:11px}.overlay{inset:11px} }
   </style>
 </head>
 <body>
@@ -47,6 +54,9 @@
           <small class="label">READY TO STACK?</small>
           <h2 id="overlayTitle">테트리스</h2>
           <p id="overlayText">블록을 쌓고 줄을 지워보세요.<br>블록 하나를 놓을 때마다 8점을 얻습니다.</p>
+          <input class="name-input" id="playerName" maxlength="12" placeholder="랭킹에 표시할 이름" aria-label="랭킹 이름" style="display:none" />
+          <button id="saveScoreBtn">랭킹에 등록</button>
+          <p class="save-note" id="saveNote"></p>
           <button id="startBtn">게임 시작</button>
         </div>
       </div>
@@ -57,18 +67,25 @@
       <section class="card next-wrap"><div><span class="label">NEXT</span><strong>다음 블록</strong></div><canvas id="next" width="82" height="72"></canvas></section>
       <section class="card next-wrap"><div><span class="label">HOLD</span><strong>저장 블록</strong></div><canvas id="hold" width="82" height="72"></canvas></section>
       <section class="card guide"><span class="label">CONTROLS</span><div><kbd>←</kbd> <kbd>→</kbd> 이동 &nbsp; <kbd>↓</kbd> 내리기</div><div><kbd>↑</kbd> 회전 &nbsp; <kbd>Space</kbd> 저장/교체</div><div><kbd>P</kbd> 일시정지</div></section>
+      <section class="card ranking"><span class="label">GLOBAL RANKING</span><ol id="rankingList"><li><span>랭킹을 불러오는 중…</span></li></ol></section>
       <section class="start"><button id="sideStart">새 게임</button></section>
     </aside>
   </main>
-  <script>
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-app.js';
+    import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
+    import { getFirestore, collection, addDoc, serverTimestamp, query, orderBy, limit, onSnapshot } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
+    const firebaseConfig = { apiKey:'AIzaSyC7dZ4ZVMl1fFUeiUgcfxX5sVJZaKrKCtA', authDomain:'tetris-cfdcf.firebaseapp.com', projectId:'tetris-cfdcf', storageBucket:'tetris-cfdcf.firebasestorage.app', messagingSenderId:'668328130450', appId:'1:668328130450:web:647ed5d3c18c26160cb34b' };
+    const firebaseApp = initializeApp(firebaseConfig), auth = getAuth(firebaseApp), db = getFirestore(firebaseApp);
     const board = document.querySelector('#board'), ctx = board.getContext('2d');
     const nextCanvas = document.querySelector('#next'), nctx = nextCanvas.getContext('2d');
     const holdCanvas = document.querySelector('#hold'), hctx = holdCanvas.getContext('2d');
     const scoreEl = document.querySelector('#score'), linesEl = document.querySelector('#lines'), levelEl = document.querySelector('#level');
     const overlay = document.querySelector('#overlay'), titleEl = document.querySelector('#overlayTitle'), textEl = document.querySelector('#overlayText');
+    const playerName = document.querySelector('#playerName'), saveScoreBtn = document.querySelector('#saveScoreBtn'), saveNote = document.querySelector('#saveNote'), rankingList = document.querySelector('#rankingList');
     const COLS=10, ROWS=20, SIZE=30;
     const pieces = { I:{m:[[1,1,1,1]],c:'#35e7ff'}, O:{m:[[1,1],[1,1]],c:'#ffe85b'}, T:{m:[[0,1,0],[1,1,1]],c:'#bf75ff'}, S:{m:[[0,1,1],[1,1,0]],c:'#68ed91'}, Z:{m:[[1,1,0],[0,1,1]],c:'#ff5a79'}, J:{m:[[1,0,0],[1,1,1]],c:'#639aff'}, L:{m:[[0,0,1],[1,1,1]],c:'#ffab55'} };
-    let grid, current, next, held, canHold, score, lines, level, playing=false, paused=false, last=0, dropCounter=0;
+    let grid, current, next, held, canHold, score, lines, level, playing=false, paused=false, last=0, dropCounter=0, player=null, scoreSaved=false;
     function createGrid(){ return Array.from({length:ROWS},()=>Array(COLS).fill(null)); }
     function makePiece(){ const keys=Object.keys(pieces), type=keys[Math.floor(Math.random()*keys.length)], p=pieces[type]; return {type,m:p.m.map(r=>[...r]),c:p.c,x:0,y:0}; }
     function resetPosition(piece){ piece.x=Math.floor((COLS-piece.m[0].length)/2); piece.y=0; return piece; }
@@ -85,10 +102,13 @@
     function updateStats(){scoreEl.textContent=score.toLocaleString();linesEl.textContent=lines;levelEl.textContent=level;}
     function loop(time=0){ if(playing&&!paused){dropCounter+=time-last;if(dropCounter>Math.max(135,750-(level-1)*55))step();draw();}last=time;requestAnimationFrame(loop); }
     function holdPiece(){ if(!canHold)return; const outgoing={type:current.type,m:current.m.map(r=>[...r]),c:current.c}; if(held){ current=resetPosition(held); held=outgoing; if(collide(current))endGame(); }else{ held=outgoing; current=resetPosition(next); next=makePiece(); if(collide(current))endGame(); } canHold=false; dropCounter=0; drawNext(); }
-    function start(){ grid=createGrid();score=lines=0;level=1;held=null;next=makePiece();playing=true;paused=false;updateStats();spawn();overlay.classList.add('hide'); }
-    function endGame(){playing=false;titleEl.textContent='GAME OVER';textEl.innerHTML=`최종 점수 <b>${score.toLocaleString()}점</b><br>한 번 더 도전해볼까요?`;document.querySelector('#startBtn').textContent='다시 시작';overlay.classList.remove('hide');}
+    function start(){ grid=createGrid();score=lines=0;level=1;held=null;scoreSaved=false;next=makePiece();playing=true;paused=false;updateStats();spawn();playerName.style.display='none';saveScoreBtn.style.display='none';saveScoreBtn.disabled=false;saveScoreBtn.textContent='랭킹에 등록';saveNote.textContent='';overlay.classList.add('hide'); }
+    function endGame(){playing=false;titleEl.textContent='GAME OVER';textEl.innerHTML=`최종 점수 <b>${score.toLocaleString()}점</b><br>랭킹에 이름을 남겨보세요.`;document.querySelector('#startBtn').textContent='다시 시작';playerName.style.display='block';saveScoreBtn.style.display='block';saveNote.textContent='';overlay.classList.remove('hide');}
     function togglePause(){if(!playing)return;paused=!paused;if(paused){titleEl.textContent='PAUSED';textEl.textContent='잠시 쉬어가세요.';overlay.classList.remove('hide')}else overlay.classList.add('hide');}
     document.querySelector('#startBtn').onclick=start;document.querySelector('#sideStart').onclick=start;
+    saveScoreBtn.onclick=async()=>{ const name=playerName.value.trim().replace(/\s+/g,' ').slice(0,12); if(!name){saveNote.textContent='이름을 입력해주세요.';return;} if(!player){saveNote.textContent='로그인 연결 중입니다. 잠시 후 다시 눌러주세요.';return;} if(scoreSaved)return; saveScoreBtn.disabled=true; try{await addDoc(collection(db,'rankings'),{name,score,lines,uid:player.uid,createdAt:serverTimestamp()});scoreSaved=true;saveNote.textContent='랭킹에 등록했습니다!';saveScoreBtn.textContent='등록 완료';}catch(error){saveNote.textContent='등록에 실패했습니다. 다시 시도해주세요.';saveScoreBtn.disabled=false;} };
+    signInAnonymously(auth).then(result=>{player=result.user;}).catch(()=>{saveNote.textContent='랭킹 로그인에 연결하지 못했습니다.';});
+    onSnapshot(query(collection(db,'rankings'),orderBy('score','desc'),limit(10)),snapshot=>{rankingList.innerHTML='';if(snapshot.empty){rankingList.innerHTML='<li><span>아직 등록된 점수가 없어요.</span></li>';return;}snapshot.forEach((doc,index)=>{const data=doc.data(),item=document.createElement('li'),name=document.createElement('span'),value=document.createElement('span');name.textContent=`${index+1}. ${data.name||'Player'}`;value.textContent=`${Number(data.score||0).toLocaleString()}점`;item.append(name,value);rankingList.append(item);});},()=>{rankingList.innerHTML='<li><span>랭킹을 불러오지 못했습니다.</span></li>';});
     addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','ArrowDown','ArrowUp',' '].includes(e.key))e.preventDefault();if(e.key.toLowerCase()==='p')return togglePause();if(!playing||paused)return;if(e.key==='ArrowLeft'&&!collide(current,-1,0))current.x--;if(e.key==='ArrowRight'&&!collide(current,1,0))current.x++;if(e.key==='ArrowDown')step();if(e.key==='ArrowUp')rotate();if(e.key===' ')holdPiece();});
     grid=createGrid(); next=makePiece(); drawNext(); draw(); requestAnimationFrame(loop);
   </script>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON TETRIS</title>
+  <style>
+    :root { --ink:#ecf7ff; --muted:#8fa6be; --panel:rgba(5,11,25,.84); --line:rgba(95,229,255,.2); --cyan:#35e7ff; --pink:#ff4db8; --lime:#b7ff54; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; color:var(--ink); font-family:Inter, Pretendard, system-ui, sans-serif; background:#02050d radial-gradient(circle at 17% 20%,#07233d 0,transparent 28%), radial-gradient(circle at 85% 12%,#1e0829 0,transparent 28%), #02050d; display:grid; place-items:center; padding:24px; }
+    .game { width:min(920px,100%); display:grid; grid-template-columns:1fr 300px; gap:24px; align-items:start; }
+    .board-shell { position:relative; padding:16px; border:1px solid var(--line); border-radius:22px; background:linear-gradient(145deg,rgba(27,61,92,.65),rgba(7,14,31,.88)); box-shadow:0 20px 70px #0009, inset 0 0 60px #3dc8ff0c; }
+    canvas#board { display:block; width:100%; max-width:450px; margin:auto; aspect-ratio:1/2; background:#020714; border-radius:12px; image-rendering:pixelated; }
+    .side { display:grid; gap:14px; }
+    .brand { padding:8px 4px 16px; }
+    .brand small { color:var(--cyan); letter-spacing:.2em; font-weight:700; }
+    h1 { margin:4px 0 0; font-size:2.1rem; letter-spacing:.06em; line-height:1; }
+    .card { border:1px solid var(--line); border-radius:16px; background:var(--panel); padding:17px; box-shadow:0 10px 30px #0004; }
+    .label { display:block; font-size:.72rem; letter-spacing:.14em; color:var(--muted); font-weight:700; }
+    .score { font-size:2.5rem; font-weight:800; color:var(--lime); line-height:1.1; margin-top:4px; font-variant-numeric:tabular-nums; }
+    .stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .stat { border-top:1px solid var(--line); padding-top:10px; margin-top:12px; }
+    .stat strong { font-size:1.2rem; }
+    .next-wrap { display:flex; align-items:center; justify-content:space-between; }
+    #next, #hold { width:82px; height:72px; image-rendering:pixelated; }
+    button { width:100%; border:0; border-radius:11px; background:linear-gradient(100deg,var(--cyan),#6aa8ff); color:#00131e; padding:14px 16px; font:800 1rem inherit; cursor:pointer; transition:transform .15s,filter .15s; }
+    button:hover { filter:brightness(1.1); transform:translateY(-1px); }
+    button:focus-visible { outline:3px solid var(--pink); outline-offset:3px; }
+    .guide { font-size:.86rem; color:var(--muted); line-height:1.7; }
+    kbd { color:var(--ink); border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 5px; font:inherit; }
+    .overlay { position:absolute; inset:16px; display:grid; place-items:center; padding:25px; background:linear-gradient(#071427a8,#071427e8); border-radius:12px; text-align:center; transition:opacity .25s; }
+    .overlay.hide { opacity:0; pointer-events:none; }
+    .overlay h2 { margin:0 0 8px; font-size:2rem; }
+    .overlay p { color:#b9cce0; line-height:1.55; max-width:290px; }
+    .overlay button { max-width:230px; margin-top:10px; }
+    .flash { animation:flash .25s 2; }
+    @keyframes flash { 50% { filter:brightness(2); } }
+    @media (max-width:700px) { body{padding:14px}.game{grid-template-columns:1fr; max-width:460px; gap:13px}.side{grid-template-columns:1fr 1fr}.brand,.guide{display:none}.card.start{grid-column:span 2}.board-shell{padding:11px}.overlay{inset:11px} }
+  </style>
+</head>
+<body>
+  <main class="game">
+    <section class="board-shell" aria-label="테트리스 게임 보드">
+      <canvas id="board" width="300" height="600"></canvas>
+      <div class="overlay" id="overlay">
+        <div>
+          <small class="label">READY TO STACK?</small>
+          <h2 id="overlayTitle">테트리스</h2>
+          <p id="overlayText">블록을 쌓고 줄을 지워보세요.<br>블록 하나를 놓을 때마다 8점을 얻습니다.</p>
+          <button id="startBtn">게임 시작</button>
+        </div>
+      </div>
+    </section>
+    <aside class="side">
+      <header class="brand"><small>ARCADE // 2026</small><h1>NEON<br>TETRIS</h1></header>
+      <section class="card"><span class="label">SCORE</span><div class="score" id="score">0</div><div class="stats"><div class="stat"><span class="label">LINES</span><strong id="lines">0</strong></div><div class="stat"><span class="label">LEVEL</span><strong id="level">1</strong></div></div></section>
+      <section class="card next-wrap"><div><span class="label">NEXT</span><strong>다음 블록</strong></div><canvas id="next" width="82" height="72"></canvas></section>
+      <section class="card next-wrap"><div><span class="label">HOLD</span><strong>저장 블록</strong></div><canvas id="hold" width="82" height="72"></canvas></section>
+      <section class="card guide"><span class="label">CONTROLS</span><div><kbd>←</kbd> <kbd>→</kbd> 이동 &nbsp; <kbd>↓</kbd> 내리기</div><div><kbd>↑</kbd> 회전 &nbsp; <kbd>Space</kbd> 저장/교체</div><div><kbd>P</kbd> 일시정지</div></section>
+      <section class="start"><button id="sideStart">새 게임</button></section>
+    </aside>
+  </main>
+  <script>
+    const board = document.querySelector('#board'), ctx = board.getContext('2d');
+    const nextCanvas = document.querySelector('#next'), nctx = nextCanvas.getContext('2d');
+    const holdCanvas = document.querySelector('#hold'), hctx = holdCanvas.getContext('2d');
+    const scoreEl = document.querySelector('#score'), linesEl = document.querySelector('#lines'), levelEl = document.querySelector('#level');
+    const overlay = document.querySelector('#overlay'), titleEl = document.querySelector('#overlayTitle'), textEl = document.querySelector('#overlayText');
+    const COLS=10, ROWS=20, SIZE=30;
+    const pieces = { I:{m:[[1,1,1,1]],c:'#35e7ff'}, O:{m:[[1,1],[1,1]],c:'#ffe85b'}, T:{m:[[0,1,0],[1,1,1]],c:'#bf75ff'}, S:{m:[[0,1,1],[1,1,0]],c:'#68ed91'}, Z:{m:[[1,1,0],[0,1,1]],c:'#ff5a79'}, J:{m:[[1,0,0],[1,1,1]],c:'#639aff'}, L:{m:[[0,0,1],[1,1,1]],c:'#ffab55'} };
+    let grid, current, next, held, canHold, score, lines, level, playing=false, paused=false, last=0, dropCounter=0;
+    function createGrid(){ return Array.from({length:ROWS},()=>Array(COLS).fill(null)); }
+    function makePiece(){ const keys=Object.keys(pieces), type=keys[Math.floor(Math.random()*keys.length)], p=pieces[type]; return {type,m:p.m.map(r=>[...r]),c:p.c,x:0,y:0}; }
+    function resetPosition(piece){ piece.x=Math.floor((COLS-piece.m[0].length)/2); piece.y=0; return piece; }
+    function spawn(){ current=resetPosition(next||makePiece()); next=makePiece(); canHold=true; if(collide(current)){ endGame(); } drawNext(); }
+    function collide(p, dx=0, dy=0, matrix=p.m){ return matrix.some((row,y)=>row.some((v,x)=>v && (p.x+x+dx<0 || p.x+x+dx>=COLS || p.y+y+dy>=ROWS || (p.y+y+dy>=0 && grid[p.y+y+dy][p.x+x+dx])))); }
+    function merge(){ current.m.forEach((row,y)=>row.forEach((v,x)=>{ if(v && current.y+y>=0) grid[current.y+y][current.x+x]=current.c; })); score+=8; const cleared=clearLines(); if(cleared) score+=cleared*100; lines+=cleared; level=1+Math.floor(lines/10); updateStats(); spawn(); }
+    function clearLines(){ let count=0; for(let y=ROWS-1;y>=0;y--){ if(grid[y].every(Boolean)){ grid.splice(y,1); grid.unshift(Array(COLS).fill(null)); count++; y++; } } if(count) board.classList.add('flash'),setTimeout(()=>board.classList.remove('flash'),500); return count; }
+    function rotate(){ const m=current.m[0].map((_,i)=>current.m.map(row=>row[i]).reverse()); for(const x of [0,-1,1,-2,2]) if(!collide(current,x,0,m)){current.m=m;current.x+=x;return;} }
+    function step(){ if(!collide(current,0,1)) current.y++; else merge(); dropCounter=0; }
+    function drawCell(c,x,y,context=ctx,s=SIZE){ if(!c)return; context.save(); context.shadowColor=c; context.shadowBlur=Math.max(5,s*.45); context.strokeStyle=c; context.lineWidth=Math.max(1.5,s*.1); context.strokeRect(x*s+3,y*s+3,s-6,s-6); context.shadowBlur=0; context.strokeStyle='#ffffff99'; context.lineWidth=1; context.strokeRect(x*s+5,y*s+5,s-10,s-10); context.restore(); }
+    function draw(){ ctx.fillStyle='#071427';ctx.fillRect(0,0,board.width,board.height); ctx.strokeStyle='#ffffff0d';ctx.lineWidth=1; for(let x=0;x<=COLS;x++){ctx.beginPath();ctx.moveTo(x*SIZE,0);ctx.lineTo(x*SIZE,600);ctx.stroke()} for(let y=0;y<=ROWS;y++){ctx.beginPath();ctx.moveTo(0,y*SIZE);ctx.lineTo(300,y*SIZE);ctx.stroke()} grid.forEach((r,y)=>r.forEach((c,x)=>drawCell(c,x,y))); if(current)current.m.forEach((r,y)=>r.forEach((v,x)=>v&&drawCell(current.c,current.x+x,current.y+y))); }
+    function drawMini(piece, context, canvas){ context.clearRect(0,0,canvas.width,canvas.height); if(!piece)return; const s=16, w=piece.m[0].length*s, h=piece.m.length*s; piece.m.forEach((r,y)=>r.forEach((v,x)=>v&&drawCell(piece.c,x+(canvas.width-w)/s/2,y+(canvas.height-h)/s/2,context,s))); }
+    function drawNext(){ drawMini(next,nctx,nextCanvas); drawMini(held,hctx,holdCanvas); }
+    function updateStats(){scoreEl.textContent=score.toLocaleString();linesEl.textContent=lines;levelEl.textContent=level;}
+    function loop(time=0){ if(playing&&!paused){dropCounter+=time-last;if(dropCounter>Math.max(135,750-(level-1)*55))step();draw();}last=time;requestAnimationFrame(loop); }
+    function holdPiece(){ if(!canHold)return; const outgoing={type:current.type,m:current.m.map(r=>[...r]),c:current.c}; if(held){ current=resetPosition(held); held=outgoing; if(collide(current))endGame(); }else{ held=outgoing; current=resetPosition(next); next=makePiece(); if(collide(current))endGame(); } canHold=false; dropCounter=0; drawNext(); }
+    function start(){ grid=createGrid();score=lines=0;level=1;held=null;next=makePiece();playing=true;paused=false;updateStats();spawn();overlay.classList.add('hide'); }
+    function endGame(){playing=false;titleEl.textContent='GAME OVER';textEl.innerHTML=`최종 점수 <b>${score.toLocaleString()}점</b><br>한 번 더 도전해볼까요?`;document.querySelector('#startBtn').textContent='다시 시작';overlay.classList.remove('hide');}
+    function togglePause(){if(!playing)return;paused=!paused;if(paused){titleEl.textContent='PAUSED';textEl.textContent='잠시 쉬어가세요.';overlay.classList.remove('hide')}else overlay.classList.add('hide');}
+    document.querySelector('#startBtn').onclick=start;document.querySelector('#sideStart').onclick=start;
+    addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','ArrowDown','ArrowUp',' '].includes(e.key))e.preventDefault();if(e.key.toLowerCase()==='p')return togglePause();if(!playing||paused)return;if(e.key==='ArrowLeft'&&!collide(current,-1,0))current.x--;if(e.key==='ArrowRight'&&!collide(current,1,0))current.x++;if(e.key==='ArrowDown')step();if(e.key==='ArrowUp')rotate();if(e.key===' ')holdPiece();});
+    grid=createGrid(); next=makePiece(); drawNext(); draw(); requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
